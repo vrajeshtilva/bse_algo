@@ -1,0 +1,5 @@
+date,time,event,paper,details
+2026-12-06,15:04:28,FEED_UP,True,"{""tokens"": 1}"
+2026-12-06,15:04:28,DAY_SUMMARY,True,"{""trades"": 0, ""pnl"": 0.0, ""halted"": """"}"
+2026-12-06,15:18:34,FEED_UP,True,"{""tokens"": 1}"
+2026-12-06,15:18:35,DAY_SUMMARY,True,"{""trades"": 0, ""pnl"": 0.0, ""halted"": """"}"

@@ -1,0 +1,15 @@
+.env
+venv/
+.venv/
+__pycache__/
+logs/
+algo_state.json
+trades.csv
+events.csv
+backtest_cache/
+backtest_results/
+events_*.csv
+trades_*.csv
+algo_state_*.json
+algo_state_*.json.tmp
+confluence_signals.csv
