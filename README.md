@@ -8,7 +8,8 @@ Automated option buying on BSE SENSEX weekly options (BFO). Two strategies, chos
 - **`ORB`**: 5-minute opening-range breakout confirmed by SMA 9/20 and volume, with strike
   selection from max pain, OI walls and OI spurts.
 
-Both share the same Angel One adapter, WebSocket feed, order safety, logging and backtester.
+Both run on the same engine (order safety, trade management, crash recovery, logging), Angel
+One adapter, WebSocket feed and backtester.
 
 > **Disclaimer:** This is educational software, not financial advice. Options trading can lose
 > money quickly. The default mode is **paper trading** (`PAPER_TRADE = True`, no real orders).
@@ -83,14 +84,15 @@ for CE and PE, and the action or skip reason), and to the console / `events_conf
   when max pain is against it.
 
 **Exits**
-- **Stoploss:** entry - 30 points, placed as a stoploss-limit order at Angel One. With
+- **Stoploss:** entry - 50 points (`SL_POINTS`), placed as a stoploss-limit order at Angel One. With
   `SL_MODE = "breakout_candle"`, the trade also exits if SENSEX goes back beyond the breakout
   candle's low (CE) or high (PE).
-- **Target:** +80 points, or the option's pivot R1/R2 if one is nearer (at least `SL_POINTS` = 30 points
-  above entry). Pivots come from the option's previous-day high/low/close.
+- **Target:** +100 points, or the option's pivot R1/R2 if one is nearer (at least `SL_POINTS` = 50
+  points above entry). Pivots come from the option's previous-day high/low/close.
 - **Trailing stoploss:** for every 30 points of gain (from the highest price reached), the
-  stoploss rises 30 points: breakeven at +30, +30 locked in at +60, and so on, so it never
-  trails into a loss; the broker order is moved too. `TSL_MODE = "sma9"` trails below
+  stoploss rises 30 points from the initial stop. With the 50-point stop that is entry - 20 at
+  +30, entry + 10 at +60, entry + 40 at +90, and so on (breakeven at the first step only when
+  `SL_POINTS` equals `TSL_TRAIL`); the broker order is moved too. `TSL_MODE = "sma9"` trails below
   the option's 9-SMA instead.
 - **Time:** everything is closed at 15:15.
 
@@ -110,7 +112,7 @@ for CE and PE, and the action or skip reason), and to the console / `events_conf
 - In live mode, fills and rejections arrive over Angel's order-update socket (polling as backup).
 - Paper fills use the ask for buys and the bid for sells, so paper results include the spread.
 
-**Risk limits:** at most 2 trades a day, one position at a time, 2 candles of cooldown after an
+**Risk limits:** at most 5 trades a day (`MAX_TRADES_PER_DAY`), one position at a time, 2 candles of cooldown after an
 exit, optional maximum daily loss (`MAX_DAILY_LOSS`).
 
 ## Files
@@ -118,16 +120,25 @@ exit, optional maximum daily loss (`MAX_DAILY_LOSS`).
 | File | Purpose |
 |------|---------|
 | `config.py` | **All settings** (mode, lots, times, signal, strike, exit, TSL parameters) |
-| `angel_broker.py` | Angel One adapter and **entry point** (`python angel_broker.py`) |
-| `sensex_algo.py` | Engine: main loop, entry/exit management, `fetch_option_chain()` |
-| `analytics.py` | Pure calculations: `get_orb_levels()`, `check_sma_volume_signals()`, `calculate_max_pain_and_oi_spurt()`, `select_strike()`, `calculate_strike_pivots()`, `manage_trailing_sl()` |
-| `execution.py` | Broker interface, paper/live order execution, saved day state, trade log |
-| `confluence.py` | CONFLUENCE maths: SMA, VWAP, RSI, MACD, the 5-condition check, exits |
-| `confluence_algo.py` | CONFLUENCE engine (builds on `sensex_algo.Algo`) |
+| `main.py` | **Entry point** for live / paper trading (`python main.py`) |
 | `backtest.py` | Replays past days through the real engine with historical data |
-| `market_feed.py` | WebSocket tick feed, live candle builder, order-update stream |
-| `common.py` | IST clock, logging |
-| `.env` | Your Angel One credentials (private) |
+| `algo/engine.py` | Strategy-independent engine: main loop, daily limits, entry order, trade management, exits, crash recovery |
+| `algo/strategies/orb.py` | ORB strategy: opening range, OI baseline, signal, strike selection, pivot targets |
+| `algo/strategies/orb_rules.py` | ORB maths: `get_orb_levels()`, `check_sma_volume_signals()`, `calculate_max_pain_and_oi_spurt()`, `select_strike()`, `calculate_strike_pivots()`, `manage_trailing_sl()` |
+| `algo/strategies/confluence.py` | CONFLUENCE strategy: signal, structure stoploss, trailing, reversal exit, signal log |
+| `algo/strategies/confluence_rules.py` | CONFLUENCE maths: indicator frame, the 5-condition check, exits |
+| `algo/strategies/__init__.py` | Strategy registry (`STRATEGY` -> class) |
+| `algo/indicators.py` | SMA, EMA, RSI, MACD, VWAP |
+| `algo/broker.py` | Broker interface the engine trades through |
+| `algo/angel_broker.py` | Angel One SmartAPI adapter (REST, feed, orders) |
+| `algo/market_feed.py` | WebSocket tick feed, live candle builder, order-update stream |
+| `algo/execution.py` | Paper/live order execution with fill confirmation |
+| `algo/state.py` | Saved day state (restarts) and the trade log |
+| `algo/replay.py` | Historical data and simulated clock for the backtest |
+| `algo/credentials.py` | Reads and checks `.env` |
+| `algo/common.py` | IST clock, logging, strike and candle-time helpers |
+| `tests/` | Automated tests on a synthetic market (no Angel One account needed) |
+| `.env.example` | Template for `.env`, your Angel One credentials (private, never committed) |
 
 Created at runtime:
 
@@ -152,7 +163,8 @@ Created at runtime:
 
 ```powershell
 python -m venv venv
-.\venv\Scripts\python.exe -m pip install smartapi-python pyotp pandas requests logzero websocket-client
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env
 ```
 
 Open `.env` in the project folder and fill in your values after the `=` signs:
@@ -164,14 +176,14 @@ ANGEL_PIN=            # your 4-digit login PIN
 ANGEL_TOTP_SECRET=    # TEXT key from smartapi.angelone.in/enable-totp
 ```
 
-Never share `.env`.
+Never share or commit `.env` (`.gitignore` excludes it).
 
 ## Running
 
 Start before 9:15 AM on a trading day:
 
 ```powershell
-.\venv\Scripts\python.exe angel_broker.py
+.\venv\Scripts\python.exe main.py
 ```
 
 It prints the expiry, lot size, quantity, strategy and mode, then logs each candle's
@@ -184,8 +196,19 @@ To test a strategy on past days (paper, historical data):
 .\venv\Scripts\python.exe backtest.py 2026-11-30 2026-12-04
 ```
 
-Add `STRATEGY=ORB` or any other `KEY=VALUE` setting to override `config.py` for that run.
-It stops by itself when it is done for the day.
+Add `STRATEGY=ORB` or any other `KEY=VALUE` setting to override `config.py` for that run
+(for example `CONF_REVERSAL_EXIT=False`, `ENTRY_CUTOFF=14:30`, `CONF_MACD=8,21,5`).
+`main.py` stops by itself when it is done for the day.
+
+To run the tests (synthetic market, no Angel One login):
+
+```powershell
+.\venv\Scripts\python.exe -m pip install pytest
+.\venv\Scripts\python.exe -m pytest
+```
+
+Settings are checked at start-up: a typo such as `TSL_MODE = "SMA9"` stops the program with a
+message instead of silently switching the feature off.
 
 ## Paper mode vs live mode
 
@@ -243,7 +266,7 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 |---------|---------|---------|
 | `PAPER_TRADE` | `True` | Paper mode on/off |
 | `LOTS` | `1` | Lots per trade |
-| `MAX_TRADES_PER_DAY` | `2` | Entries per day |
+| `MAX_TRADES_PER_DAY` | `5` | Entries per day |
 | `MAX_DAILY_LOSS` | `0` | Stop new entries after this realised loss in rupees (0 = off) |
 | `COOLDOWN_CANDLES` | `2` | Candles to skip after an exit |
 | `AVOID_EXPIRY_DAY` | `True` | On expiry day, trade the next weekly expiry |
@@ -257,12 +280,13 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 | `OI_SPURT_STRIKES` | `5` | Strikes each side of ATM checked for spurts |
 | `OI_FILTER` | `block_opposite` | `off`, `block_opposite` or `require_aligned` |
 | `SL_MODE` | `points` | `points` or `breakout_candle` |
-| `SL_POINTS` | `30` | Initial stoploss below entry (premium points) |
-| `TARGET_POINTS` | `80` | Fixed target |
+| `SL_POINTS` | `50` | Initial stoploss below entry (premium points) |
+| `TARGET_POINTS` | `100` | Fixed target |
 | `PIVOT_TARGET_LEVELS` | `("R1", "R2")` | Pivot levels used as a nearer target |
 | `TSL_MODE` | `step` | `off`, `step` or `sma9` |
-| `TSL_STEP` / `TSL_TRAIL` | `30` / `30` | Every 30 points of gain raises the SL 30 points (breakeven first) |
-| `MIN_TARGET_POINTS` | `SL_POINTS` | A pivot target is used only if at least this far above entry |
+| `TSL_STEP` / `TSL_TRAIL` | `30` / `30` | Every 30 points of gain raises the SL 30 points from the initial stop |
+| `MIN_TARGET_POINTS` | `None` (= `SL_POINTS`) | A pivot target is used only if at least this far above entry |
+| `CANDLE_MINUTES` | `None` (3 CONFLUENCE, 5 ORB) | Signal timeframe in minutes (1, 3, 5 or 15) |
 | `SL_LIMIT_BUFFER_PCT` | `0.05` | Broker SL-limit price = trigger x (1 - this), i.e. 5% below |
 | `ENTRY_CUTOFF` / `SQUAREOFF` | `14:45` / `15:15` | No entries after / forced exit |
 | `USE_WEBSOCKET` | `True` | Live tick feed and candles (REST fallback) |
@@ -281,10 +305,10 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 
 | Problem | Likely fix |
 |---------|-----------|
-| `Missing credentials` | Fill in `.env` and save it |
+| `Missing credentials` | Copy `.env.example` to `.env`, fill it in and save it |
 | `Login failed` | Check client ID, PIN, TOTP key and API key; check the PC clock (TOTP depends on it) |
 | `No candles for today ... Stopping` | Market holiday, or data not available |
-| `exceeding access rate` in logs | Retried automatically; if frequent, raise the gaps in `angel_broker.py` (`GAPS`) |
+| `exceeding access rate` in logs | Retried automatically; if frequent, raise the gaps in `algo/angel_broker.py` (`GAPS`) |
 | Order rejected | Static IP registered? F&O enabled? Enough margin? |
 | No signals | Normal on many days; `events.csv` shows each candle's breakout/SMA/volume checks |
 | `FEED_DOWN` / `feed=down` in events | Internet or Angel issue; it reconnects by itself and uses REST meanwhile |

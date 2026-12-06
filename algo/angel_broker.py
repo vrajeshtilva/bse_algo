@@ -1,12 +1,7 @@
 """
-Angel One SmartAPI adapter + entry point.
-
-Setup:
-    pip install smartapi-python pyotp pandas requests logzero websocket-client
-    Put your credentials in .env (next to this file). Static IP must be registered with
-    Angel One for live orders (not needed for PAPER_TRADE).
-Run:
-    python angel_broker.py            (paper mode while config.PAPER_TRADE = True)
+Angel One SmartAPI adapter: the Broker interface over REST, the WebSocket feed and the
+order-update stream. Credentials come from the environment (see algo/credentials.py);
+the static IP must be registered with Angel One for live orders (not for PAPER_TRADE).
 """
 import os, time, datetime as dt   # time: real-clock API throttling
 
@@ -14,11 +9,9 @@ import pandas as pd, pyotp, requests
 from SmartApi import SmartConnect
 
 import config as cfg
-import common
-from common import log, OrderError
-from execution import Broker
-import market_feed as mf
-import sensex_algo
+from algo import common, market_feed as mf
+from algo.broker import Broker
+from algo.common import log, OrderError
 
 MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 CHUNK = 50                   # tokens per market-data call
@@ -148,14 +141,20 @@ class AngelBroker(Broker):
             if x:
                 x.stop()
 
+    def close(self):
+        """Stop the streams and log out."""
+        self.stop_feed()
+        try:
+            self.api.terminateSession(os.environ["ANGEL_CLIENT_ID"])
+        except Exception:
+            pass
+
     def track_atm(self, spot):
         """Keep the options around ATM subscribed (volume band, likely strikes)."""
         if not self.feed:
             return
-        atm = int(round(spot / cfg.STRIKE_STEP) * cfg.STRIKE_STEP)
         toks = []
-        for k in range(atm - cfg.FEED_STRIKES * cfg.STRIKE_STEP,
-                       atm + cfg.FEED_STRIKES * cfg.STRIKE_STEP + 1, cfg.STRIKE_STEP):
+        for k in common.strike_band(spot, cfg.FEED_STRIKES):
             for sym in self.option_symbols(k):
                 if sym:
                     toks.append(self._feed_token(sym)[1])
@@ -197,21 +196,21 @@ class AngelBroker(Broker):
 
     # ======================= market data =======================
     def candles(self, symbol, days=0, fresh=False):
-        """Closed 5-min candles. REST history once, then candles built live from the
-        WebSocket; REST again only when the feed has a gap or an incomplete candle.
+        """Closed signal-timeframe candles. REST history once, then candles built live from
+        the WebSocket; REST again only when the feed has a gap or an incomplete candle.
         fresh=True always uses REST (authoritative, slower)."""
         if fresh or not self._feed_ok():
             return self._rest_candles(symbol, days)
         ex_type, tk = self._feed_token(symbol)
-        if tk not in self.feed._tokens.get(ex_type, set()):
+        if not self.feed.is_subscribed(ex_type, tk):
             self.feed.subscribe(ex_type, [tk])
         need = max(days, cfg.WARMUP_DAYS)
         store = self.feed.store
         cut = store.exchange_now() - dt.timedelta(seconds=cfg.BAR_SETTLE_SEC)
-        bar = dt.timedelta(minutes=cfg.CANDLE_MINUTES)
-        last_closed = mf._bucket(cut) - bar
+        bar = common.bar_length()
+        last_closed = common.bar_start(cut) - bar
         day_first = dt.datetime.combine(cut.date(), cfg.MARKET_OPEN)
-        day_last = dt.datetime.combine(cut.date(), dt.time(15, 30)) - bar   # last candle start
+        day_last = dt.datetime.combine(cut.date(), cfg.MARKET_CLOSE) - bar   # last candle start
         last_closed = min(last_closed, day_last)
         base = self._base.get((symbol, need))
         if base is None:
@@ -238,7 +237,7 @@ class AngelBroker(Broker):
         if last is None or last < day_first:
             start = day_first
         else:
-            start = (last + pd.Timedelta(minutes=cfg.CANDLE_MINUTES)).to_pydatetime()
+            start = (last + common.bar_length()).to_pydatetime()
         if start > last_closed:
             return base
         bars = {b["time"]: b for b in self.feed.store.closed_bars(tk)}
@@ -248,7 +247,7 @@ class AngelBroker(Broker):
             if b is None or not b["complete"] or (symbol != "SENSEX" and b["volume"] is None):
                 return None
             rows.append(b)
-            t += dt.timedelta(minutes=cfg.CANDLE_MINUTES)
+            t += common.bar_length()
         add = pd.DataFrame(rows)[["time", "open", "high", "low", "close", "volume"]]
         if symbol == "SENSEX":
             add = add.drop(columns="volume")
@@ -287,7 +286,7 @@ class AngelBroker(Broker):
                             "low": float, "close": float, "volume": float})
         else:
             df["time"] = self._to_ist(df["time"])
-            df = df[df.time + pd.Timedelta(minutes=cfg.CANDLE_MINUTES) <= now]   # CLOSED only
+            df = df[df.time + common.bar_length() <= now]   # CLOSED only
             dates = sorted(df.time.dt.date.unique())
             df = df[df.time.dt.date.isin(dates[-(days + 1):])]
         if symbol == "SENSEX":
@@ -295,7 +294,7 @@ class AngelBroker(Broker):
         return df.reset_index(drop=True)
 
     def option_chain(self, spot):
-        atm = round(spot / cfg.STRIKE_STEP) * cfg.STRIKE_STEP
+        atm = common.atm_strike(spot)
         o = self.opt[(self.opt.k >= atm - cfg.STRIKE_RANGE) & (self.opt.k <= atm + cfg.STRIKE_RANGE)]
         q = {str(x["symbolToken"]): x for x in self._quotes(list(o.token))}
         rows = {}
@@ -349,7 +348,7 @@ class AngelBroker(Broker):
         data = self._hist({
             "exchange": ex, "symboltoken": tk, "interval": "ONE_DAY",
             "fromdate": (now - dt.timedelta(days=10)).strftime("%Y-%m-%d 09:15"),
-            "todate": now.strftime("%Y-%m-%d 15:30")})
+            "todate": f"{now:%Y-%m-%d} {cfg.MARKET_CLOSE:%H:%M}"})
         rows = [x for x in data if pd.to_datetime(x[0]).date() < self.today]
         if not rows:   # new contract -> no pivots; fixed target/SL apply
             p = self.ltp(symbol)
@@ -424,59 +423,3 @@ class AngelBroker(Broker):
                 if (p.get("producttype") or "INTRADAY").upper() == "INTRADAY":
                     qty += int(float(p.get("netqty") or 0))
         return qty
-
-
-# ======================= entry point =======================
-REQUIRED_ENV = ("ANGEL_API_KEY", "ANGEL_CLIENT_ID", "ANGEL_PIN", "ANGEL_TOTP_SECRET")
-ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-
-
-def load_env_file(path=ENV_FILE):
-    """Read KEY=value lines from .env next to this script. A filled-in .env value wins over
-    the same variable set in the PowerShell window (avoids stale $env: placeholders)."""
-    if not os.path.exists(path):
-        return
-    with open(path, encoding="utf-8-sig") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            k, v = k.strip(), v.strip().strip('"').strip("'")
-            if v:
-                os.environ[k] = v
-
-
-def check_credentials():
-    load_env_file()
-    missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
-    if missing:
-        raise SystemExit("Missing credentials: " + ", ".join(missing) + "\n"
-                         f"Open {ENV_FILE}, fill in your values after the = signs, save, run again.")
-    placeholders = [n for n in REQUIRED_ENV
-                    if os.environ[n].strip().lower().startswith(("your_", "paste_"))]
-    if placeholders:
-        raise SystemExit("Still the example placeholder text: " + ", ".join(placeholders))
-    os.environ["ANGEL_TOTP_SECRET"] = os.environ["ANGEL_TOTP_SECRET"].replace(" ", "").strip()
-    try:
-        pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()
-    except Exception:
-        raise SystemExit("ANGEL_TOTP_SECRET is not a valid TOTP key. Use the TEXT key shown at "
-                         "smartapi.angelone.in/enable-totp (letters A-Z and digits 2-7).")
-
-
-if __name__ == "__main__":
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))   # logs/state next to the code
-    check_credentials()
-    b = AngelBroker()
-    b.start_feed()
-    log(f"Expiry {b.expiry} | lot size {b.lot_size} x {cfg.LOTS} lot(s) = {b.lot_size * cfg.LOTS} qty"
-        f" | strategy {cfg.STRATEGY} ({cfg.CANDLE_MINUTES}-min) | max "
-        f"{cfg.CONF_MAX_TRADES_PER_DAY if cfg.STRATEGY == 'CONFLUENCE' else cfg.MAX_TRADES_PER_DAY}"
-        f" trades/day | PAPER_TRADE={cfg.PAPER_TRADE}")
-    try:
-        sensex_algo.run(b)
-    finally:
-        b.stop_feed()
-        try: b.api.terminateSession(os.environ["ANGEL_CLIENT_ID"])
-        except Exception: pass

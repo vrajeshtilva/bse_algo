@@ -1,5 +1,8 @@
-"""Shared helpers: IST clock, logging (text log + events CSV), small utilities.
-Other modules call these through the module (common.now_ist()), so tests can replace them."""
+"""Shared helpers: IST clock, logging (text log + events CSV), strike and candle-time maths.
+
+Other modules always call the clock through this module (common.now_ist(), common.sleep(),
+common.monotonic()) and never `from algo.common import now_ist`, so the backtest and the
+tests can replace the clock in one place."""
 import csv, json, logging, os, threading, time, datetime as dt
 
 import config as cfg
@@ -26,6 +29,28 @@ def monotonic() -> float:
 
 def round_tick(x: float, tick: float = 0.05) -> float:
     return round(round(x / tick) * tick, 2)
+
+
+# ---------------- strikes and candle times ----------------
+def atm_strike(spot: float) -> int:
+    """Strike nearest to spot."""
+    return int(round(spot / cfg.STRIKE_STEP) * cfg.STRIKE_STEP)
+
+
+def strike_band(spot: float, n: int) -> range:
+    """Strikes from ATM - n steps to ATM + n steps."""
+    atm, step = atm_strike(spot), cfg.STRIKE_STEP
+    return range(atm - n * step, atm + n * step + 1, step)
+
+
+def bar_length() -> dt.timedelta:
+    """Length of a signal candle (read at run time: the backtest can change it)."""
+    return dt.timedelta(minutes=cfg.CANDLE_MINUTES)
+
+
+def bar_start(t):
+    """Start of the candle containing t (works for datetime and pandas Timestamp)."""
+    return t.replace(minute=t.minute - t.minute % cfg.CANDLE_MINUTES, second=0, microsecond=0)
 
 
 # ---------------- logging ----------------

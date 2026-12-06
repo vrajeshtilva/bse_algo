@@ -2,7 +2,7 @@
 Live market data over Angel One SmartAPI WebSocket V2 (+ optional order-update stream).
 
 * Tick cache: last price, best bid/ask, cumulative volume, OI per token (sub-second).
-* Live 5-minute candles built from ticks, bucketed by EXCHANGE timestamp. Candle volume =
+* Live signal-timeframe candles built from ticks, bucketed by EXCHANGE timestamp. Candle volume =
   difference of the exchange's cumulative day volume between candle ends, so it is exact
   even if individual ticks are missed. A candle is marked complete only when the feed saw
   the previous candle end and stayed connected; anything else is left to REST.
@@ -14,16 +14,11 @@ import json, logging, threading, time, datetime as dt
 from collections import deque
 
 import config as cfg
-import common
-from common import log, event
+from algo import common
+from algo.common import log, event, bar_length, bar_start
 
 EXCH_BSE_CM, EXCH_BSE_FO = 3, 4
 MODE_SNAP_QUOTE = 3
-def _bar_len():
-    return dt.timedelta(minutes=cfg.CANDLE_MINUTES)   # read at run time (3 or 5 min)
-
-
-_CLOSE = dt.time(15, 30)                     # BSE equity derivatives close
 
 
 def _quiet_smartapi_logs():
@@ -33,11 +28,6 @@ def _quiet_smartapi_logs():
         logzero.loglevel(logging.WARNING)
     except Exception:
         pass
-
-
-def _bucket(t: dt.datetime) -> dt.datetime:
-    m = t.minute - t.minute % cfg.CANDLE_MINUTES
-    return t.replace(minute=m, second=0, microsecond=0)
 
 
 class _Bar:
@@ -87,12 +77,12 @@ class TickStore:
             now = common.now_ist()
             # snapshot ticks carry the last trade time (yesterday / Friday / pre-open): they
             # update the price but must not touch the clock offset or build candles
-            if exch_dt.date() != now.date() or not (cfg.MARKET_OPEN <= exch_dt.time() < _CLOSE):
+            if exch_dt.date() != now.date() or not (cfg.MARKET_OPEN <= exch_dt.time() < cfg.MARKET_CLOSE):
                 return
             off = (now - exch_dt).total_seconds()
             if abs(off) < 300:                      # one stale packet must not skew the clock
                 self.clock_offset = off if self.clock_offset is None else 0.9 * self.clock_offset + 0.1 * off
-            b = _bucket(exch_dt)
+            b = bar_start(exch_dt)
             if (s.cur is not None and b < s.cur.start) or \
                     (s.cur is None and s.last_start is not None and b <= s.last_start):
                 return                              # late tick for a finished candle: ignore
@@ -104,7 +94,7 @@ class TickStore:
                     if ok:
                         s.last_cum = 0              # day volume starts at zero at the open
                 else:
-                    ok = b == s.last_start + _bar_len() and s.epoch == self.epoch
+                    ok = b == s.last_start + bar_length() and s.epoch == self.epoch
                 s.cur = _Bar(b, ltp, ok)
             c = s.cur
             c.h, c.l, c.c = max(c.h, ltp), min(c.l, ltp), ltp
@@ -155,7 +145,7 @@ class TickStore:
             s = self._t.get(token)
             if s is None:
                 return []
-            if s.cur is not None and s.cur.start + _bar_len() <= cutoff:
+            if s.cur is not None and s.cur.start + bar_length() <= cutoff:
                 self._finish(s)
             return [{"time": b.start, "open": b.o, "high": b.h, "low": b.l, "close": b.c,
                      "volume": b.volume, "complete": b.complete} for b in s.bars]
@@ -193,6 +183,10 @@ class MarketFeed:
             self._tokens[exch_type] |= tokens
         if self.connected:
             self._send_subscriptions()
+
+    def is_subscribed(self, exch_type, token):
+        with self._sub_lock:
+            return str(token) in self._tokens.get(exch_type, ())
 
     def healthy(self):
         return self.connected and (time.monotonic() - self.store.last_tick) < cfg.FEED_STALE_SEC

@@ -13,3 +13,4 @@ trades_*.csv
 algo_state_*.json
 algo_state_*.json.tmp
 confluence_signals.csv
+.pytest_cache/
