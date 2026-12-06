@@ -1,0 +1,2 @@
+# Store text files with LF in the repository; Git converts to CRLF on Windows checkouts.
+* text=auto
