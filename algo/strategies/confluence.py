@@ -16,17 +16,18 @@ Flow per day (config.STRATEGY = "CONFLUENCE"; settings in the CONFLUENCE section
 
 Every evaluated candle is logged with all indicator values to events_confluence.csv (BAR)
 and confluence_signals.csv, with the conditions that failed.
-Order handling, broker stoploss, crash recovery and logging come from sensex_algo.Algo.
+Rules (pure maths): confluence_rules.py. Order handling, broker stoploss, crash recovery and
+logging: algo/engine.py.
 """
 import csv, os
 
 import pandas as pd
 
 import config as cfg
-import common
-import confluence as conf
-from common import log, event
-from sensex_algo import Algo, INDEX, volume_series
+from algo import common
+from algo.common import log, event
+from algo.engine import Engine, EndOfDay, INDEX
+from algo.strategies import confluence_rules as conf
 
 SIGNAL_COLUMNS = ["date", "bar", "close", "sma9", "sma20", "vwap", "vol_t2", "vol_t1", "vol_t",
                   "rsi", "rsi_prev", "macd", "macd_signal", "macd_hist",
@@ -55,72 +56,51 @@ def log_signal_row(values: dict, sig: dict, action: str, note: str = ""):
         log(f"cannot write {cfg.SIGNAL_LOG}: {e}")
 
 
-class ConfluenceAlgo(Algo):
+class ConfluenceStrategy(Engine):
+    name = "CONFLUENCE"
+
     def __init__(self, b):
         super().__init__(b)
         self._signal_bars = []          # start times of the 3 candles behind the last signal
         self._rev_bar = None            # last candle checked for an early-reversal exit
         self._rev_try = -1e9
-        self._no_data = False
 
-    # ---------- data ----------
+    @property
+    def max_trades(self):
+        return cfg.CONF_MAX_TRADES_PER_DAY
+
+    @property
+    def cooldown_candles(self):
+        return cfg.CONF_COOLDOWN_CANDLES
+
     def frame(self):
         """SENSEX candles (warm-up + today) + ATM-band volume + all indicators."""
         idx = self.b.candles(INDEX, days=cfg.WARMUP_DAYS)
         if idx.empty:
             return idx
-        if "volume" not in idx.columns:
-            vol = volume_series(self.b, float(idx.close.iloc[-1]))
-            vol["time"] = vol["time"].astype(idx["time"].dtype)
-            idx = idx.merge(vol, on="time", how="left")
-        return conf.add_indicators(idx.reset_index(drop=True))
+        return conf.add_indicators(self.with_volume(idx))
 
-    def background_tasks(self, spot):
-        """Only what this strategy needs between candles: keep the ATM options subscribed."""
-        try:
-            if hasattr(self.b, "track_atm"):
-                self.b.track_atm(spot)
-            if self.feed_live() and hasattr(self.b, "reconcile"):
-                diffs = self.b.reconcile(INDEX)
-                if diffs:
-                    event("FEED_CHECK", symbol=INDEX, last_bars=diffs)
-        except Exception as e:
-            log(f"background task skipped: {e}")
-
-    # ---------- gates ----------
-    def entry_block_reason(self, now):
-        d = self.d
-        if d.halted:
-            return d.halted
-        if d.trades_today >= cfg.CONF_MAX_TRADES_PER_DAY:
-            return f"max {cfg.CONF_MAX_TRADES_PER_DAY} trades reached"
-        if cfg.MAX_DAILY_LOSS and d.pnl_today <= -cfg.MAX_DAILY_LOSS:
-            return f"daily loss limit hit ({d.pnl_today:.0f})"
-        if now.time() >= cfg.ENTRY_CUTOFF:
-            return "past entry cutoff"
+    def before_signals(self, now):
+        if now.time() < cfg.CONF_ENTRY_START:
+            return min(15, self.until_next_bar())
         return None
 
     # ---------- signal ----------
     def look_for_entry(self, now):
-        d = self.d
         raw = self.b.candles(INDEX, days=cfg.WARMUP_DAYS)
         if raw.empty or raw.time.iloc[-1].date() != now.date():
-            self._no_data = True
+            if now.time() >= cfg.RANGE_WAIT_UNTIL and self.last_bar is None:
+                raise EndOfDay("No candles for today - market holiday or data problem. Stopping.")
             return
-        self._no_data = False
         bar = raw.time.iloc[-1]
         if bar == self.last_bar:                       # each closed candle once
             return
-        bar_close = bar + pd.Timedelta(minutes=cfg.CANDLE_MINUTES)
+        bar_close = bar + common.bar_length()
         if bar_close.time() < cfg.CONF_ENTRY_START:    # before the entry window
             self.last_bar = bar
             return
-        if d.last_exit:
-            n_after = int((raw.time >= pd.Timestamp(d.last_exit)).sum())
-            if n_after <= cfg.CONF_COOLDOWN_CANDLES:
-                self.last_bar = bar
-                log(f"bar {bar:%H:%M} cooldown ({n_after}/{cfg.CONF_COOLDOWN_CANDLES} candles after exit)")
-                return
+        if self.in_cooldown(raw, bar):
+            return
         df = self.frame()
         if df.empty or df.time.iloc[-1] != bar or pd.isna(df.volume.iloc[-1]):
             return                                      # volume for this candle not published yet
@@ -134,7 +114,7 @@ class ConfluenceAlgo(Algo):
               rsi=v.get("rsi"), rsi_prev=v.get("rsi_prev"), macd=v.get("macd"),
               macd_signal=v.get("macd_signal"), macd_hist=v.get("macd_hist"),
               signal=sig["side"], skip=sig["skip"], delay_s=round(late, 1),
-              feed=getattr(self.b, "feed_status", lambda: "off")())
+              feed=self.b.feed_status())
         if not sig["side"]:
             log_signal_row(v, sig, "no_signal", sig["skip"])
             self.background_tasks(float(df.close.iloc[-1]))
@@ -146,7 +126,7 @@ class ConfluenceAlgo(Algo):
             log_signal_row(v, sig, "skipped", note)
             event("ENTRY_SKIPPED", reason=note)
             return
-        atm = int(round(spot / cfg.STRIKE_STEP) * cfg.STRIKE_STEP)
+        atm = common.atm_strike(spot)
         ce, pe = self.b.option_symbols(atm)
         sym = ce if side == "CE" else pe
         if not sym:
@@ -193,15 +173,12 @@ class ConfluenceAlgo(Algo):
         VWAP (CE) / above both (PE). Checked once per closed candle."""
         if not cfg.CONF_REVERSAL_EXIT:
             return None
-        settle = common.now_ist() - pd.Timedelta(seconds=cfg.BAR_SETTLE_SEC)
-        m = settle.minute - settle.minute % cfg.CANDLE_MINUTES
-        expected = pd.Timestamp(settle.replace(minute=m, second=0, microsecond=0)) \
-            - pd.Timedelta(minutes=cfg.CANDLE_MINUTES)
+        expected = self.last_closed_bar()
         if expected == self._rev_bar or common.monotonic() - self._rev_try < 2:
             return None
         self._rev_try = common.monotonic()
         entry_dt = pd.Timestamp(f"{now.date()} {t.entry_time}")
-        if expected < entry_dt.floor(f"{cfg.CANDLE_MINUTES}min"):
+        if expected < common.bar_start(entry_dt):
             return None                                 # no candle closed since entry yet
         df = self.frame()
         if df.empty or df.time.iloc[-1] < expected or pd.isna(df.volume.iloc[-1]):
@@ -213,26 +190,3 @@ class ConfluenceAlgo(Algo):
                   sma20=round(last.sma_slow, 2), vwap=round(last.vwap, 2))
             return "REVERSAL"
         return None
-
-    # ---------- loop ----------
-    def step(self):
-        now = common.now_ist()
-        if self.d.trade:
-            self.manage(now)
-            return cfg.POLL_IN_TRADE_FAST if self.feed_live() else cfg.POLL_IN_TRADE
-        why = self.entry_block_reason(now)
-        if why:
-            log(f"No more entries today: {why}")
-            return None
-        if now.time() < cfg.CONF_ENTRY_START:
-            return min(15, self.until_next_bar())
-        self.look_for_entry(now)
-        if self.d.trade:
-            return 0
-        if self._no_data and now.time() >= cfg.RANGE_WAIT_UNTIL and self.last_bar is None:
-            log("No candles for today - market holiday or data problem. Stopping.")
-            return None
-        expected = self.expected_bar()
-        if expected is not None and (self.last_bar is None or self.last_bar < expected):
-            return 2                                     # newest candle not published yet
-        return self.until_next_bar()

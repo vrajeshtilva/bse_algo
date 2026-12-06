@@ -1,69 +1,19 @@
 """
-Broker interface, order execution with fill confirmation (paper or live), persisted day
-state, and the closed-trade log.
+Order execution with fill confirmation, paper or live. In paper mode fills are simulated at
+bid/ask and the broker's order APIs are never called.
 """
-import csv, json, os
-from dataclasses import dataclass, asdict, field
-from typing import Optional
-
-import pandas as pd
-
 import config as cfg
-import common
-from common import OrderError, log, event, round_tick
+from algo import common
+from algo.broker import Broker
+from algo.common import OrderError, log, event, round_tick
 
 
 class UnknownOrderState(Exception):
     """An order request failed in a way that leaves it unknown whether it reached the exchange."""
 
 
-# ======================= BROKER INTERFACE =======================
-class Broker:
-    """Implement for your broker. All times IST, timezone-naive."""
-    lot_size: int = 1
-
-    def candles(self, symbol: str, days: int = 0) -> pd.DataFrame:
-        """CLOSED 5-min candles [time, open, high, low, close, volume] for today plus the
-        previous `days` sessions. The SENSEX index has no volume column."""
-        raise NotImplementedError
-
-    def option_chain(self, spot: float) -> pd.DataFrame:
-        """Traded expiry, strikes around spot: [strike, ce_symbol, pe_symbol, ce_oi, pe_oi,
-        ce_ltp, pe_ltp, ce_vol, pe_vol]"""
-        raise NotImplementedError
-
-    def option_symbols(self, strike: int):
-        """(ce_symbol, pe_symbol) at strike for the traded expiry; None for a missing leg."""
-        raise NotImplementedError
-
-    def ltp(self, symbol: str) -> float: raise NotImplementedError
-    def prev_day_ohlc(self, symbol: str) -> dict: raise NotImplementedError  # high, low, close
-
-    def order(self, symbol, side, qty, trigger=None, price=None, tag=None, limit=None) -> str:
-        """Place MARKET, LIMIT (limit=price) or stoploss-limit (trigger) order; return order id.
-        Raise OrderError when the broker refused it; any other exception means unknown."""
-        raise NotImplementedError
-
-    def find_order(self, tag: str) -> Optional[str]:
-        """Order id placed with this tag today, or None."""
-        raise NotImplementedError
-
-    def order_status(self, order_id: str) -> dict:
-        """{'status': 'complete'|'rejected'|'cancelled'|'open'|'trigger pending'|...,
-            'avg_price': float, 'filled_qty': int, 'text': str}"""
-        raise NotImplementedError
-
-    def modify_sl(self, order_id, symbol, qty, trigger, price): raise NotImplementedError
-    def cancel(self, order_id): raise NotImplementedError
-    def position_qty(self, symbol: str) -> int:
-        """Net open intraday quantity in symbol (positive = long)."""
-        raise NotImplementedError
-
-
-# ======================= EXECUTION =======================
 class Executor:
-    """Order placement with fill confirmation. In paper mode fills are simulated at bid/ask and
-    the broker's order APIs are never called."""
+    """Order placement with fill confirmation (see module docstring)."""
     def __init__(self, b: Broker, paper: bool):
         self.b, self.paper, self.n = b, paper, 0
 
@@ -104,7 +54,7 @@ class Executor:
 
     def _paper_price(self, symbol, side):
         """Realistic paper fill: buy at the ask, sell at the bid (LTP if no quote)."""
-        q = self.b.quote(symbol) if hasattr(self.b, "quote") else None
+        q = self.b.quote(symbol)
         if q:
             px = q.get("ask") if side == "BUY" else q.get("bid")
             if px:
@@ -157,11 +107,16 @@ class Executor:
             raise OrderError(f"{side} {symbol} x{qty} not filled: {st} {s.get('text', '')}")
         return px, filled
 
+    @staticmethod
+    def _sl_limit_price(trigger):
+        """Limit price of the stoploss-limit order: SL_LIMIT_BUFFER_PCT below the trigger."""
+        return round_tick(max(trigger * (1 - cfg.SL_LIMIT_BUFFER_PCT), 0.05))
+
     def place_sl(self, symbol, qty, trigger):
         if self.paper:
             return None                            # paper: stop simulated from LTP
-        price = round_tick(max(trigger * (1 - cfg.SL_LIMIT_BUFFER_PCT), 0.05))
-        oid = self._place(symbol, "SELL", qty, trigger=round_tick(trigger), price=price)
+        oid = self._place(symbol, "SELL", qty, trigger=round_tick(trigger),
+                          price=self._sl_limit_price(trigger))
         s = self.b.order_status(oid)
         if (s.get("status") or "").lower() in ("rejected", "cancelled"):
             raise OrderError(f"SL order refused: {s.get('text', '')}")
@@ -172,9 +127,8 @@ class Executor:
         algo enforces the new level itself from LTP. Returns True if the broker accepted."""
         if self.paper or not oid:
             return True
-        price = round_tick(max(trigger * (1 - cfg.SL_LIMIT_BUFFER_PCT), 0.05))
         try:
-            self.b.modify_sl(oid, symbol, qty, round_tick(trigger), price)
+            self.b.modify_sl(oid, symbol, qty, round_tick(trigger), self._sl_limit_price(trigger))
             return True
         except Exception as e:
             log(f"broker SL modify failed ({e}); old broker SL kept, new level enforced by algo")
@@ -208,69 +162,3 @@ class Executor:
         if self.paper:
             return expected
         return self.b.position_qty(symbol)
-
-
-# ======================= STATE =======================
-@dataclass
-class Trade:
-    symbol: str; side: str; strike: int; qty: int; entry: float
-    target: float; sl: float; initial_sl: float; peak: float
-    target_src: str = ""
-    idx_stop: Optional[float] = None     # SENSEX level for SL_MODE="breakout_candle"
-    sl_order: Optional[str] = None
-    entry_time: str = ""
-
-
-@dataclass
-class DayState:
-    date: str = ""
-    trades_today: int = 0
-    pnl_today: float = 0.0
-    halted: str = ""                      # non-empty = no more entries today (reason)
-    hi: Optional[float] = None
-    lo: Optional[float] = None
-    oi_base: Optional[dict] = None
-    last_exit: Optional[str] = None       # ISO time of the last exit (cooldown)
-    pending: Optional[dict] = None        # entry order in flight (crash recovery)
-    trade: Optional[Trade] = None
-
-
-class State:
-    """Persists the day's progress so a restart neither forgets an open trade nor exceeds
-    the daily trade limit."""
-    def __init__(self, path=None):
-        self.path = path or cfg.STATE_FILE
-        today = common.now_ist().date().isoformat()
-        self.d = DayState(date=today)
-        if os.path.exists(self.path):
-            try:
-                with open(self.path, encoding="utf-8") as f:
-                    raw = json.load(f)
-                if raw.get("date") == today:
-                    t = raw.pop("trade", None)
-                    self.d = DayState(**{k: v for k, v in raw.items() if k in DayState.__annotations__})
-                    self.d.trade = Trade(**t) if t else None
-            except Exception as e:
-                log(f"could not read {self.path}: {e}")
-
-    def save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(asdict(self.d), f, indent=1, default=str)
-        os.replace(tmp, self.path)
-
-
-def record_trade(t: Trade, exit_px: float, reason: str) -> float:
-    pnl = round((exit_px - t.entry) * t.qty, 2)
-    new = not os.path.exists(cfg.TRADE_LOG)
-    with open(cfg.TRADE_LOG, "a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(["date", "entry_time", "exit_time", "symbol", "side", "strike", "qty",
-                        "entry", "exit", "initial_sl", "final_sl", "target", "target_src",
-                        "reason", "pnl", "paper"])
-        now = common.now_ist()
-        w.writerow([now.date(), t.entry_time, now.strftime("%H:%M:%S"), t.symbol, t.side,
-                    t.strike, t.qty, t.entry, exit_px, t.initial_sl, t.sl, t.target,
-                    t.target_src, reason, pnl, cfg.PAPER_TRADE])
-    return pnl
