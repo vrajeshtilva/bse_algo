@@ -1,56 +1,20 @@
 """
-Confluence strategy maths: indicators and the 5-condition entry check, the early-reversal
-check, and the structure stoploss / trailing stop. Pure functions (no broker calls).
+CONFLUENCE strategy rules (pure functions, no broker calls): indicators on the candle frame,
+the 5-condition entry check, the early-reversal check, the structure stoploss and the
+trailing stop.
 
-Indicator definitions (same formulas as the `ta` library):
-  SMA n   : simple mean of the last n closes
-  VWAP    : sum(typical price x volume) / sum(volume) over today's candles, reset at 9:15.
-            typical price = (high + low + close) / 3 of SENSEX; volume = ATM option band
-  RSI n   : Wilder's RSI (exponential average with alpha = 1/n)
-  MACD    : EMA(12) - EMA(26); signal = EMA(9) of MACD; histogram = MACD - signal
-All are computed on CLOSED candles only, so the last row is the candle that just closed.
+Indicators are on SENSEX spot candles, except VWAP and volume, which use the ATM option band
+volume (the index has no volume). All are computed on CLOSED candles only, so the last row is
+the candle that just closed. Formulas: algo/indicators.py.
 """
 import pandas as pd
 
 import config as cfg
-from common import round_tick
+from algo.common import round_tick
+from algo.indicators import macd, rsi, sma, vwap
 
 
 # ======================= INDICATORS =======================
-def sma(s: pd.Series, n: int) -> pd.Series:
-    return s.rolling(n, min_periods=n).mean()
-
-
-def ema(s: pd.Series, n: int) -> pd.Series:
-    return s.ewm(span=n, adjust=False, min_periods=n).mean()
-
-
-def rsi(close: pd.Series, n: int = 14) -> pd.Series:
-    d = close.diff()
-    up = d.where(d > 0, 0.0)
-    down = -d.where(d < 0, 0.0)
-    au = up.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    ad = down.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    r = 100 - 100 / (1 + au / ad)
-    return r.where(ad != 0, 100.0).where(au.notna())
-
-
-def macd(close: pd.Series, fast=12, slow=26, signal=9):
-    line = ema(close, fast) - ema(close, slow)
-    sig = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
-    return line, sig, line - sig
-
-
-def vwap(df: pd.DataFrame) -> pd.Series:
-    """Intraday VWAP, restarting every day at the first candle (9:15)."""
-    tp = (df.high + df.low + df.close) / 3
-    vol = df.volume.fillna(0.0)
-    day = df.time.dt.date
-    cum_pv = (tp * vol).groupby(day).cumsum()
-    cum_v = vol.groupby(day).cumsum()
-    return (cum_pv / cum_v).where(cum_v > 0)
-
-
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """df: [time, open, high, low, close, volume] (warm-up days + today, oldest first)."""
     out = df.copy()

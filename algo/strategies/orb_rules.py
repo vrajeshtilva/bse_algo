@@ -1,11 +1,13 @@
 """
-Pure strategy calculations (no API calls): opening range, SMA/volume signal, max pain,
-OI levels, OI spurt / buildup, strike selection, option pivots, initial exits, trailing SL.
+ORB strategy rules (pure functions, no broker calls): opening range, SMA/volume signal,
+max pain, OI levels, OI spurt / buildup, strike selection, option pivots, initial exits,
+trailing SL.
 """
 import pandas as pd
 
 import config as cfg
-from common import round_tick
+from algo.common import atm_strike, round_tick
+from algo.indicators import sma
 
 
 # ======================= OPENING RANGE =======================
@@ -48,8 +50,8 @@ def volume_ok(df: pd.DataFrame):
 def sma_state(df: pd.DataFrame):
     """('BULL'|'BEAR'|None, description, sma_fast, sma_slow) for the last candle."""
     close = df.close
-    fast = close.rolling(cfg.SMA_FAST).mean()
-    slow = close.rolling(cfg.SMA_SLOW).mean()
+    fast = sma(close, cfg.SMA_FAST)
+    slow = sma(close, cfg.SMA_SLOW)
     d = fast - slow
     f, s, c = fast.iloc[-1], slow.iloc[-1], close.iloc[-1]
     if pd.isna(f) or pd.isna(s):
@@ -157,7 +159,7 @@ def calculate_max_pain_and_oi_spurt(chain: pd.DataFrame, baseline, spot: float) 
         return m
     m["max_pain_base"] = baseline["max_pain"]
     m["max_pain_shift"] = mp - baseline["max_pain"]
-    atm = round(spot / cfg.STRIKE_STEP) * cfg.STRIKE_STEP
+    atm = atm_strike(spot)
     lo, hi = atm - cfg.OI_SPURT_STRIKES * cfg.STRIKE_STEP, atm + cfg.OI_SPURT_STRIKES * cfg.STRIKE_STEP
     rows = baseline["rows"]
     for r in chain[(chain.strike >= lo) & (chain.strike <= hi)].itertuples():
@@ -206,7 +208,7 @@ def select_strike(spot: float, side: str, m: dict):
     if abs(m["max_pain"] - spot) >= step:       mp_score += 1 if m["max_pain"] > spot else -1
     if abs(m["max_pain_shift"]) >= step:        mp_score += 1 if m["max_pain_shift"] > 0 else -1
     mp_score *= sign                            # >0 favours this trade
-    atm = int(round(spot / step) * step)
+    atm = atm_strike(spot)
     if mp_score > 0 and m["bias"] == want:
         return atm + sign * step, "1 OTM: max pain and OI spurt both favour the trade"
     if mp_score < 0:
