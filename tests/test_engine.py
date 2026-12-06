@@ -141,3 +141,20 @@ def test_state_ignores_another_days_file(clock):
     with open(cfg.STATE_FILE, "w") as f:
         json.dump({"date": "2020-01-01", "trades_today": 3}, f)
     assert State().d.trades_today == 0
+
+
+@pytest.mark.parametrize("strategy", ["ORB", "CONFLUENCE"])
+def test_day_extreme_stop_uses_sensex_day_low_or_high(strategy, broker):
+    cfg.override(STRATEGY=strategy, SL_MODE="day_extreme", TARGET_POINTS=80, SL_POINTS=100,
+                 PIVOT_TARGET_LEVELS=(), TSL_MODE="off")
+    create_engine(broker).run()
+
+    entries = events("ENTRY")
+    assert len(entries) >= 1
+    idx = broker.candles("SENSEX")
+    for details in entries.details:
+        e = json.loads(details)
+        assert e["target"] == pytest.approx(e["price"] + 80)
+        assert e["sl"] == pytest.approx(e["price"] - 100)
+        assert e["index_stop"] is not None
+        assert idx.low.min() <= e["index_stop"] <= idx.high.max()

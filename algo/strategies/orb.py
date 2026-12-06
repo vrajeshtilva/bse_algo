@@ -177,6 +177,8 @@ class OrbStrategy(Engine):
         idx_stop = None
         if cfg.SL_MODE == "breakout_candle" and sig is not None:
             idx_stop = sig["candle_low"] if side == "CE" else sig["candle_high"]
+        elif cfg.SL_MODE == "day_extreme":
+            idx_stop = self.day_extreme_stop(side)
         return target, sl, src, idx_stop
 
     def new_stop(self, t, px):
@@ -184,9 +186,5 @@ class OrbStrategy(Engine):
         return rules.manage_trailing_sl(t.entry, t.initial_sl, t.sl, t.peak, sma9)
 
     def extra_exit(self, t, now):
-        """Index stop (SL_MODE = "breakout_candle"): SENSEX back beyond the breakout candle."""
-        if t.idx_stop is not None:
-            spot = self.b.ltp(INDEX)
-            if (t.side == "CE" and spot < t.idx_stop) or (t.side == "PE" and spot > t.idx_stop):
-                return f"SL_INDEX({spot})"
-        return None
+        """Index stop (SL_MODE = "breakout_candle" or "day_extreme")."""
+        return self.index_stop_exit(t)

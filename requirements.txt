@@ -1,7 +1,9 @@
-smartapi-python
-pyotp
-pandas
-requests
-logzero
-websocket-client
-# tests only: pip install pytest
+# Runtime dependencies (Python 3.9+)
+# Install: python -m pip install -r requirements.txt
+
+smartapi-python>=1.4.8      # Angel One SmartAPI: SmartConnect, SmartWebSocketV2, order-update socket
+websocket-client>=1.6       # used by SmartAPI's websocket feeds
+logzero>=1.7                # SmartAPI logs through it; algo/market_feed.py silences it
+pyotp>=2.8                  # TOTP login
+requests>=2.31              # instrument master download, network-error handling
+pandas>=2.0                 # candles, indicators, backtests (pulls in numpy)

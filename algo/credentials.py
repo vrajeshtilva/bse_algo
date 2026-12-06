@@ -33,7 +33,7 @@ def check_credentials():
     missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
     if missing:
         raise SystemExit("Missing credentials: " + ", ".join(missing) + "\n"
-                         f"Copy .env.example to {ENV_FILE}, fill in your values after the = signs, "
+                         f"Copy .env to {ENV_FILE}, fill in your values after the = signs, "
                          "save, run again.")
     placeholders = [n for n in REQUIRED_ENV
                     if os.environ[n].strip().lower().startswith(("your_", "paste_"))]
