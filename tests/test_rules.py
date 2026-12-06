@@ -124,3 +124,19 @@ def test_confluence_needs_rising_volume():
 def test_reversal_exit():
     df = pd.DataFrame({"close": [100.0], "sma_slow": [105.0], "vwap": [103.0]})
     assert conf.reversal(df, "CE") and not conf.reversal(df, "PE")
+
+
+def test_confluence_rsi_condition_can_be_switched_off():
+    # a steady climb pushes RSI above the 80 cap, so only the RSI condition fails
+    closes = list(80000 + np.cumsum([0] + [6, -2] * 20 + [5, 6, 7]))
+    df = conf.add_indicators(candles(closes, volume=[1000.0] * (len(closes) - 3) + [1500, 2000, 2600]))
+
+    cfg.override(CONF_USE_RSI=True)
+    sig = conf.check_confluence(df)
+    assert sig["side"] is None
+    assert [k for k, ok in sig["ce"].items() if not ok] == ["rsi"]
+
+    cfg.override(CONF_USE_RSI=False)
+    sig = conf.check_confluence(df)
+    assert sig["side"] == "CE" and "rsi" not in sig["ce"]
+    assert sig["values"]["rsi"] is not None                     # still logged

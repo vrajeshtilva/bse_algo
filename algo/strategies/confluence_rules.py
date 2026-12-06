@@ -29,7 +29,7 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 # ======================= ENTRY CHECK =======================
 def _side_checks(x: pd.DataFrame, side: str) -> dict:
-    """The five conditions for one side on the last CONF_CONSEC_CLOSES rows of x."""
+    """The five conditions (four with CONF_USE_RSI = False) for one side on the last CONF_CONSEC_CLOSES rows of x."""
     n = cfg.CONF_CONSEC_CLOSES
     w, last, prev = x.iloc[-n:], x.iloc[-1], x.iloc[-2]
     bull = side == "CE"
@@ -59,8 +59,10 @@ def _side_checks(x: pd.DataFrame, side: str) -> dict:
         macd_ok = last.macd < last.macd_signal and last.macd_hist < 0
         if cfg.CONF_MACD_HIST_RISING:
             macd_ok = macd_ok and last.macd_hist < prev.macd_hist
-    checks = {"align": align_ok, "closes": closes_ok, "volume": bool(vol_ok),
-              "rsi": bool(rsi_ok), "macd": bool(macd_ok)}
+    checks = {"align": align_ok, "closes": closes_ok, "volume": bool(vol_ok)}
+    if cfg.CONF_USE_RSI:                    # off: RSI still calculated and logged, not required
+        checks["rsi"] = bool(rsi_ok)
+    checks["macd"] = bool(macd_ok)
     return checks
 
 

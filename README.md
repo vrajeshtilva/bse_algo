@@ -33,6 +33,9 @@ band volume) / sum(band volume), reset every day at 9:15. Everything is calculat
 | 4 | 55 < RSI < 80 and RSI rising | 20 < RSI < 45 and RSI falling |
 | 5 | MACD > signal and histogram > 0 | MACD < signal and histogram < 0 |
 
+Set `CONF_USE_RSI = False` to drop condition 4. RSI is still calculated and logged, but no
+longer required for an entry.
+
 `CONF_ALIGN_MODE = "aligned_or_cross"` also accepts a fresh SMA9/SMA20 cross within 3 candles
 for condition 1. (MACD > signal is the same as histogram > 0; `CONF_MACD_HIST_RISING = True`
 additionally requires the histogram to be growing.)
@@ -253,6 +256,7 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 | `CONF_MAX_TRADES_PER_DAY` | `3` | Entries per day |
 | `CONF_ALIGN_MODE` | `aligned` | `aligned` or `aligned_or_cross` |
 | `CONF_CONSEC_CLOSES` | `3` | Candles that must close beyond all lines with rising volume |
+| `CONF_USE_RSI` | `True` | `False`: RSI is not an entry condition (still logged) |
 | `CONF_RSI_BULL` / `CONF_RSI_BULL_MAX` | `55` / `80` | CE RSI band |
 | `CONF_RSI_BEAR` / `CONF_RSI_BEAR_MIN` | `45` / `20` | PE RSI band |
 | `CONF_MACD` | `(12, 26, 9)` | MACD fast, slow, signal |

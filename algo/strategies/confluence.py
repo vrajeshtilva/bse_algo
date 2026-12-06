@@ -6,7 +6,8 @@ Flow per day (config.STRATEGY = "CONFLUENCE"; settings in the CONFLUENCE section
                VWAP/volume from the ATM option band:
                  BUY CE when all hold: (1) SMA9 > SMA20 and SMA9 > VWAP  (2) candles t-2, t-1, t
                  close above SMA9, SMA20 and VWAP  (3) volume rising V(t-2) < V(t-1) < V(t)
-                 (4) 55 < RSI < 80 and rising  (5) MACD > signal and histogram > 0
+                 (4) 55 < RSI < 80 and rising (skipped when CONF_USE_RSI = False)
+                 (5) MACD > signal and histogram > 0
                  BUY PE on the mirror conditions (RSI 20-45 and falling, MACD below signal)
                strike = ATM at the signal
   in trade     SL below the option's low of the 3 signal candles (risk clamped), target 2R,

@@ -84,13 +84,14 @@ TSL_SMA_BUFFER = 5          # sma9 mode: SL = option 9-SMA - buffer (only ever r
 # (calls + puts at ATM +/- VOL_BAND_STRIKES), because the index has no volume and Sensex
 # futures barely trade. SMA lengths: SMA_FAST / SMA_SLOW above.
 CONF_ENTRY_START = dt.time(9, 30)   # entries from here until ENTRY_CUTOFF
-CONF_MAX_TRADES_PER_DAY = 3
+CONF_MAX_TRADES_PER_DAY = 5
 CONF_COOLDOWN_CANDLES = 1   # closed candles skipped after an exit
 CONF_ALIGN_MODE = "aligned" # "aligned": SMA9 > SMA20 and SMA9 > VWAP (PE: both below)
                             # "aligned_or_cross": also accept SMA9 crossing SMA20 within
                             #   CONF_CROSS_LOOKBACK candles
 CONF_CROSS_LOOKBACK = 3
 CONF_CONSEC_CLOSES = 3      # consecutive closes beyond SMA9, SMA20 and VWAP, rising volume
+CONF_USE_RSI = True         # False: RSI is not an entry condition (still calculated and logged)
 CONF_RSI_LEN = 14
 CONF_RSI_BULL, CONF_RSI_BULL_MAX = 55, 80   # CE: RSI > 55, rising, not above 80
 CONF_RSI_BEAR, CONF_RSI_BEAR_MIN = 45, 20   # PE: RSI < 45, falling, not below 20
@@ -119,7 +120,7 @@ CHAIN_MAX_AGE_SEC = 90      # at a signal, a cached chain older than this is re-
 MAX_SIGNAL_DELAY_SEC = 45   # skip an entry if it would happen this late after candle close
 
 # ---------------- ENTRY ORDER QUALITY ----------------
-ENTRY_ORDER_TYPE = "LIMIT"  # "LIMIT" (price capped at ask + buffer) or "MARKET"
+ENTRY_ORDER_TYPE = "MARKET"  # "LIMIT" (price capped at ask + buffer) or "MARKET"
 ENTRY_LIMIT_BUFFER_PCT = 1.0  # limit price = ask (or LTP) + this %
 ENTRY_FILL_TIMEOUT = 5      # seconds; an unfilled entry is cancelled (no trade, not halted)
 MAX_SPREAD_PCT = 3.0        # skip the entry if (ask - bid) / mid is wider than this %
