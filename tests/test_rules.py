@@ -107,6 +107,7 @@ def zigzag_uptrend(final_volumes):
 
 
 def test_confluence_buys_a_call_when_all_five_conditions_hold():
+    cfg.override(CONF_USE_RSI=True, CONF_RSI_BULL=55, CONF_RSI_BULL_MAX=80)
     sig = conf.check_confluence(conf.add_indicators(zigzag_uptrend([1500, 2000, 2600])))
     assert sig["side"] == "CE"
     assert all(sig["ce"].values())
@@ -115,6 +116,7 @@ def test_confluence_buys_a_call_when_all_five_conditions_hold():
 
 
 def test_confluence_needs_rising_volume():
+    cfg.override(CONF_USE_RSI=True, CONF_RSI_BULL=55, CONF_RSI_BULL_MAX=80)
     sig = conf.check_confluence(conf.add_indicators(zigzag_uptrend([1500, 2600, 2000])))
     assert sig["side"] is None
     assert [k for k, ok in sig["ce"].items() if not ok] == ["volume"]
@@ -131,7 +133,7 @@ def test_confluence_rsi_condition_can_be_switched_off():
     closes = list(80000 + np.cumsum([0] + [6, -2] * 20 + [5, 6, 7]))
     df = conf.add_indicators(candles(closes, volume=[1000.0] * (len(closes) - 3) + [1500, 2000, 2600]))
 
-    cfg.override(CONF_USE_RSI=True)
+    cfg.override(CONF_USE_RSI=True, CONF_RSI_BULL=55, CONF_RSI_BULL_MAX=80)
     sig = conf.check_confluence(df)
     assert sig["side"] is None
     assert [k for k, ok in sig["ce"].items() if not ok] == ["rsi"]

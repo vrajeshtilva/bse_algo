@@ -30,7 +30,7 @@ band volume) / sum(band volume), reset every day at 9:15. Everything is calculat
 | 1 | SMA9 > SMA20 and SMA9 > VWAP | SMA9 < SMA20 and SMA9 < VWAP |
 | 2 | Candles t-2, t-1, t all close above SMA9, SMA20 and VWAP | ... all close below all three |
 | 3 | Volume rising: V(t-2) < V(t-1) < V(t) | same |
-| 4 | 55 < RSI < 80 and RSI rising | 20 < RSI < 45 and RSI falling |
+| 4 | 62 < RSI < 90 and RSI rising | 20 < RSI < 48 and RSI falling |
 | 5 | MACD > signal and histogram > 0 | MACD < signal and histogram < 0 |
 
 Set `CONF_USE_RSI = False` to drop condition 4. RSI is still calculated and logged, but no
@@ -257,8 +257,8 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 | `CONF_ALIGN_MODE` | `aligned` | `aligned` or `aligned_or_cross` |
 | `CONF_CONSEC_CLOSES` | `3` | Candles that must close beyond all lines with rising volume |
 | `CONF_USE_RSI` | `True` | `False`: RSI is not an entry condition (still logged) |
-| `CONF_RSI_BULL` / `CONF_RSI_BULL_MAX` | `55` / `80` | CE RSI band |
-| `CONF_RSI_BEAR` / `CONF_RSI_BEAR_MIN` | `45` / `20` | PE RSI band |
+| `CONF_RSI_BULL` / `CONF_RSI_BULL_MAX` | `62` / `90` | CE RSI band |
+| `CONF_RSI_BEAR` / `CONF_RSI_BEAR_MIN` | `48` / `20` | PE RSI band |
 | `CONF_MACD` | `(12, 26, 9)` | MACD fast, slow, signal |
 | `CONF_SL_MIN_POINTS` / `CONF_SL_MAX_POINTS` | `20` / `50` | Risk range for the structure stoploss |
 | `CONF_RR` | `2.0` | Target = entry + this x risk |

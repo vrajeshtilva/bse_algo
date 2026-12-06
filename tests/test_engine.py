@@ -110,7 +110,7 @@ def test_partial_broker_stop_fill_is_booked(broker, clock):
 def test_a_late_candle_is_polled_quickly(broker, clock):
     """Regression: expected_bar() measured its 2-minute window from the candle START, so it
     never matched and a candle that REST published late waited up to POLL_IDLE (10 s)."""
-    cfg.override(STRATEGY="CONFLUENCE")
+    cfg.override(STRATEGY="CONFLUENCE", CANDLE_MINUTES=3)
     engine = create_engine(broker)
     clock["t"] = dt.datetime.combine(DAY, dt.time(10, 3, 5))
     assert engine.expected_bar() == pd.Timestamp(dt.datetime.combine(DAY, dt.time(10, 0)))

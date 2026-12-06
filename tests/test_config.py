@@ -7,7 +7,7 @@ import config as cfg
 
 
 def test_defaults_follow_the_strategy():
-    cfg.override(STRATEGY="ORB")
+    cfg.override(STRATEGY="ORB", CANDLE_MINUTES=None)        # None = the strategy's own timeframe
     assert cfg.CANDLE_MINUTES == 5
     assert (cfg.EVENT_LOG, cfg.TRADE_LOG, cfg.STATE_FILE) == ("events.csv", "trades.csv", "algo_state.json")
     cfg.override(STRATEGY="CONFLUENCE")
