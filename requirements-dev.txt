@@ -1,0 +1,4 @@
+# Test dependencies: python -m pip install -r requirements-dev.txt
+-r requirements.txt
+pytest>=7.4
+numpy>=1.24                 # tests/fakes.py and tests/test_rules.py import it directly

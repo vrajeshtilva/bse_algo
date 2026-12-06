@@ -15,7 +15,7 @@ class Trade:
     symbol: str; side: str; strike: int; qty: int; entry: float
     target: float; sl: float; initial_sl: float; peak: float
     target_src: str = ""
-    idx_stop: Optional[float] = None     # SENSEX level for SL_MODE="breakout_candle"
+    idx_stop: Optional[float] = None     # SENSEX level for SL_MODE="breakout_candle"/"day_extreme"
     sl_order: Optional[str] = None
     entry_time: str = ""
     realized: float = 0.0                # P&L already booked by partial exits

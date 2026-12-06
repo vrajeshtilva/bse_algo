@@ -84,6 +84,27 @@ class Engine:
         """Strategy-specific exit reason, or None."""
         return None
 
+    # ---------- SL_MODE = "day_extreme" (shared by all strategies) ----------
+    def day_extreme_stop(self, side):
+        """SENSEX day low so far (CE) / day high so far (PE) from today's closed candles,
+        or None when there are none."""
+        idx = self.b.candles(INDEX)
+        if idx.empty:
+            return None
+        today = idx[idx.time.dt.date == common.now_ist().date()]
+        if today.empty:
+            return None
+        return float(today.low.min()) if side == "CE" else float(today.high.max())
+
+    def index_stop_exit(self, t: Trade):
+        """Exit reason when SENSEX is beyond the trade's index stop, else None."""
+        if t.idx_stop is None:
+            return None
+        spot = self.b.ltp(INDEX)
+        if (t.side == "CE" and spot < t.idx_stop) or (t.side == "PE" and spot > t.idx_stop):
+            return f"SL_INDEX({spot})"
+        return None
+
     def background_tasks(self, spot):
         """Work done between candles so that an entry needs no slow calls."""
         try:
@@ -214,10 +235,10 @@ class Engine:
         if qty > 0:
             entry = self.b.ltp(p["symbol"])
             ctx = self.prepare_entry(p["symbol"], p["side"], None)
-            target, sl, src, _ = self.exit_levels(entry, ctx, p["side"], None)
+            target, sl, src, idx_stop = self.exit_levels(entry, ctx, p["side"], None)
             d.trade = Trade(symbol=p["symbol"], side=p["side"], strike=p["strike"], qty=qty,
                             entry=entry, target=target, sl=sl, initial_sl=sl, peak=entry,
-                            target_src=src, entry_time=common.now_ist().strftime("%H:%M:%S"))
+                            target_src=src, idx_stop=idx_stop, entry_time=common.now_ist().strftime("%H:%M:%S"))
             d.trades_today += 1
             event("ENTRY_RECOVERED", symbol=p["symbol"], qty=qty, entry_approx=entry)
             try:

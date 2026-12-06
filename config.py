@@ -14,7 +14,7 @@ STRATEGY = "CONFLUENCE"     # "CONFLUENCE": 3-min SMA9/SMA20/VWAP/volume/RSI/MAC
                             #   (algo/strategies/orb.py)
 
 # ---------------- POSITION SIZING & RISK ----------------
-LOTS = 1                    # lots per trade (lot size is read from Angel One's scrip master)
+LOTS = 10                    # lots per trade (lot size is read from Angel One's scrip master)
 MAX_TRADES_PER_DAY = 5      # entries per day (one position open at a time)
 MAX_DAILY_LOSS = 0          # rupees; no new entries once realised loss reaches this (0 = off)
 COOLDOWN_CANDLES = 2        # closed candles to skip after an exit before a new entry
@@ -56,10 +56,14 @@ OI_FILTER = "block_opposite"  # "off" | "block_opposite" (skip if OI bias oppose
                               # | "require_aligned" (trade only if OI bias agrees)
 
 # ---------------- EXITS ----------------
-SL_MODE = "points"          # "points": premium SL = entry - SL_POINTS
+SL_MODE = "day_extreme"          # "points": premium SL = entry - SL_POINTS
                             # "breakout_candle": also exit if SENSEX crosses back beyond the
                             #   breakout candle's low (CE) / high (PE); SL_POINTS stays as the
                             #   broker-side safety stop
+                            # "day_extreme": exit if SENSEX goes below its day low (CE) /
+                            #   above its day high (PE) as known at entry; target = entry +
+                            #   TARGET_POINTS; SL_POINTS stays as the broker-side safety stop.
+                            #   Used by both ORB and CONFLUENCE
 SL_POINTS = 50
 SL_LIMIT_BUFFER_PCT = 0.05  # broker SL-limit price = trigger x (1 - this); 0.05 = 5% below the
                             #   trigger, room to fill when price falls fast
@@ -142,7 +146,7 @@ _CHOICES = {
     "SMA_MODE": ("cross", "cross_or_trend"),
     "VOLUME_SOURCE": ("ATM_OPTIONS", "FUTURES"),
     "OI_FILTER": ("off", "block_opposite", "require_aligned"),
-    "SL_MODE": ("points", "breakout_candle"),
+    "SL_MODE": ("points", "breakout_candle", "day_extreme"),
     "TSL_MODE": ("off", "step", "sma9"),
     "CONF_ALIGN_MODE": ("aligned", "aligned_or_cross"),
     "ENTRY_ORDER_TYPE": ("LIMIT", "MARKET"),

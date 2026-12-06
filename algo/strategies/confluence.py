@@ -25,7 +25,7 @@ import pandas as pd
 
 import config as cfg
 from algo import common
-from algo.common import log, event
+from algo.common import log, event, round_tick
 from algo.engine import Engine, EndOfDay, INDEX
 from algo.strategies import confluence_rules as conf
 
@@ -156,6 +156,12 @@ class ConfluenceStrategy(Engine):
         return {"low": low}
 
     def exit_levels(self, entry, ctx, side, sig):
+        if cfg.SL_MODE == "day_extreme":
+            # fixed premium target, SL_POINTS as the broker-side safety stop, and the real
+            # stop on SENSEX at its day low (CE) / day high (PE)
+            target = round_tick(entry + cfg.TARGET_POINTS)
+            sl = round_tick(max(entry - cfg.SL_POINTS, 0.05))
+            return target, sl, f"{cfg.TARGET_POINTS:g}", self.day_extreme_stop(side)
         target, sl, src, note = conf.structure_exit_levels(entry, ctx.get("low"))
         if note:
             log(f"stoploss: {note}")
@@ -170,7 +176,11 @@ class ConfluenceStrategy(Engine):
 
     def extra_exit(self, t, now):
         """Early reversal: a SENSEX candle that closed after entry is back below SMA20 and
-        VWAP (CE) / above both (PE). Checked once per closed candle."""
+        VWAP (CE) / above both (PE). Checked once per closed candle. Index stop first
+        (SL_MODE = "day_extreme")."""
+        why = self.index_stop_exit(t)
+        if why:
+            return why
         if not cfg.CONF_REVERSAL_EXIT:
             return None
         expected = self.last_closed_bar()

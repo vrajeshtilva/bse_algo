@@ -86,7 +86,9 @@ for CE and PE, and the action or skip reason), and to the console / `events_conf
 **Exits**
 - **Stoploss:** entry - 50 points (`SL_POINTS`), placed as a stoploss-limit order at Angel One. With
   `SL_MODE = "breakout_candle"`, the trade also exits if SENSEX goes back beyond the breakout
-  candle's low (CE) or high (PE).
+  candle's low (CE) or high (PE). With `SL_MODE = "day_extreme"` (ORB and CONFLUENCE), it exits
+  if SENSEX goes below its day low (CE) or above its day high (PE) as they stood at entry, and the
+  target is `TARGET_POINTS`; `SL_POINTS` stays as the safety stop at Angel One.
 - **Target:** +100 points, or the option's pivot R1/R2 if one is nearer (at least `SL_POINTS` = 50
   points above entry). Pivots come from the option's previous-day high/low/close.
 - **Trailing stoploss:** for every 30 points of gain (from the highest price reached), the
@@ -203,7 +205,7 @@ Add `STRATEGY=ORB` or any other `KEY=VALUE` setting to override `config.py` for 
 To run the tests (synthetic market, no Angel One login):
 
 ```powershell
-.\venv\Scripts\python.exe -m pip install pytest
+.\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\venv\Scripts\python.exe -m pytest
 ```
 
@@ -279,7 +281,7 @@ in the Angel One app that the stoploss order appears after entry and moves when 
 | `OI_SPURT_PCT` | `15` | OI change since 9:16 that counts as a spurt (%) |
 | `OI_SPURT_STRIKES` | `5` | Strikes each side of ATM checked for spurts |
 | `OI_FILTER` | `block_opposite` | `off`, `block_opposite` or `require_aligned` |
-| `SL_MODE` | `points` | `points` or `breakout_candle` |
+| `SL_MODE` | `points` | `points`, `breakout_candle` or `day_extreme` |
 | `SL_POINTS` | `50` | Initial stoploss below entry (premium points) |
 | `TARGET_POINTS` | `100` | Fixed target |
 | `PIVOT_TARGET_LEVELS` | `("R1", "R2")` | Pivot levels used as a nearer target |

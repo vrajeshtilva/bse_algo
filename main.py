@@ -4,7 +4,7 @@ Live / paper trading. Start before 9:15 IST on a trading day:
     python main.py
 
 Settings: config.py (PAPER_TRADE = True sends no orders). Credentials: .env (copy
-.env.example). The static IP must be registered with Angel One for live orders.
+.env). The static IP must be registered with Angel One for live orders.
 """
 import os
 import sys
