@@ -93,8 +93,8 @@ CONF_CROSS_LOOKBACK = 3
 CONF_CONSEC_CLOSES = 3      # consecutive closes beyond SMA9, SMA20 and VWAP, rising volume
 CONF_USE_RSI = True         # False: RSI is not an entry condition (still calculated and logged)
 CONF_RSI_LEN = 14
-CONF_RSI_BULL, CONF_RSI_BULL_MAX = 55, 80   # CE: RSI > 55, rising, not above 80
-CONF_RSI_BEAR, CONF_RSI_BEAR_MIN = 45, 20   # PE: RSI < 45, falling, not below 20
+CONF_RSI_BULL, CONF_RSI_BULL_MAX = 62, 90   # CE: RSI > 62, rising, not above 90
+CONF_RSI_BEAR, CONF_RSI_BEAR_MIN = 48, 20   # PE: RSI < 48, falling, not below 20
 CONF_MACD = (12, 26, 9)     # fast, slow, signal
 CONF_MACD_HIST_RISING = False  # also require the histogram to grow vs the previous candle
                                # (MACD > signal already means histogram > 0)
